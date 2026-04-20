@@ -1,0 +1,227 @@
+---
+title: "Predicting College Edge Rusher Success in the NFL"
+author: "Tyler Lowry
+format: 
+  html:
+    code-fold: true
+    keep-md: true
+    self-contained: true
+editor: visual
+---
+
+```{r}
+pacman::p_load(tidyverse, patchwork, ggrepel, nflplotR, nflreadr, nflfastR)
+nfl_2023 <- read.csv("~/Code/DS 350/DS350_WI24_Lowry_Tyle/week_14/nfl_edge_2023.csv") %>% mutate(year = 2023, league = "NFL")
+
+nfl_2022 <- read.csv("~/Code/DS 350/DS350_WI24_Lowry_Tyle/week_14/nfl_edge_2022.csv") %>% mutate(year = 2022, league = "NFL")
+
+nfl_2021 <- read.csv("~/Code/DS 350/DS350_WI24_Lowry_Tyle/week_14/nfl_edge_2021.csv") %>% mutate(year = 2021, league = "NFL")
+
+ncaa_2019 <- read.csv("~/Code/DS 350/DS350_WI24_Lowry_Tyle/week_14/ncaa_edge_2019.csv") %>% mutate(year = 2019, league = "NCAA")
+
+ncaa_2018 <- read.csv("~/Code/DS 350/DS350_WI24_Lowry_Tyle/week_14/ncaa_edge_2018.csv") %>% mutate(year = 2018, league = "NCAA")
+
+ncaa_2017 <- read.csv("~/Code/DS 350/DS350_WI24_Lowry_Tyle/week_14/ncaa_edge_2017.csv") %>% mutate(year = 2017, league = "NCAA")
+
+
+merged_data <- bind_rows(nfl_2023, nfl_2022, nfl_2021, ncaa_2019, ncaa_2018, ncaa_2017) %>% select(-c(catch_rate, receptions, snap_counts_slot,targets,touchdowns, yards, yards_after_catch, yards_per_reception)) %>% filter(snap_counts_pass_rush > 0 & snap_counts_run_defense > 0)
+
+
+merged_data <- merged_data %>%
+  mutate(
+    pressures_per_pass_rush_snap = round(total_pressures / snap_counts_pass_rush, 2),
+    hurries_per_pass_rush_snap = round(hurries / snap_counts_pass_rush, 2),
+    stops_per_run_defense_snap = round(stops / snap_counts_run_defense, 2)
+  )
+
+
+averages_by_league_year <- merged_data %>%
+  group_by(league, year) %>%
+  summarize(
+    avg_pressures_per_pass_rush_snap = round(mean(pressures_per_pass_rush_snap, na.rm = TRUE), 2),
+    avg_hurries_per_pass_rush_snap = round(mean(hurries_per_pass_rush_snap, na.rm = TRUE), 2),
+    avg_stops_per_run_defense_snap = round(mean(stops_per_run_defense_snap, na.rm = TRUE), 2),
+    .groups = 'drop'
+  )
+
+
+wrangled_df <- merged_data %>%
+  left_join(averages_by_league_year, by = c("league", "year"))
+
+filtered_df <- wrangled_df %>% 
+  filter(
+    (player %in% c("Chase Young", "K'Lavon Chaisson", "Yetur Gross-Matos", "Marlon Davidson") & league == "NFL" & year == 2023) |
+    (player %in% c("Nick Bosa", "Clelin Ferrell", "Josh Allen", "Rashan Gary") & league == "NFL" & year == 2022) |
+    (player %in% c("Bradley Chubb", "Marcus Davenport", "Harold Landry", "Breeland Speaks") & league == "NFL" & year == 2021) |
+    (player %in% c("Chase Young", "K'Lavon Chaisson", "Yetur Gross-Matos", "Marlon Davidson") & league == "NCAA" & year == 2019) |
+    (player %in% c("Nick Bosa", "Clelin Ferrell", "Josh Allen", "Rashan Gary") & league == "NCAA" & year == 2018) |
+    (player %in% c("Bradley Chubb", "Marcus Davenport", "Harold Landry", "Breeland Speaks") & league == "NCAA" & year == 2017)
+  )
+
+
+filtered_df <- filtered_df %>% mutate(
+  starter_level = case_when(
+    player %in% c("Nick Bosa", "Josh Allen", "Rashan Gary") ~ "star",
+    player %in% c("Marcus Davenport", "Harold Landry", "Chase Young", "Bradley Chubb") ~ "average",
+    player %in% c("Breeland Speaks", "Clelin Ferrell", "Yetur Gross-Matos", "K'Lavon Chaisson", "Marlon Davidson") ~ "below average"
+  )
+)
+
+college_data <- filtered_df %>%
+  filter(league == "NCAA") %>%
+  select(c(player, pressures_per_pass_rush_snap, hurries_per_pass_rush_snap, stops_per_run_defense_snap, missed_tackle_rate, grades_defense, grades_pass_rush_defense, grades_run_defense, grades_tackle, starter_level))
+
+nfl_data <- filtered_df %>%
+  filter(league == "NFL") %>%
+  select(c(player, pressures_per_pass_rush_snap, hurries_per_pass_rush_snap, stops_per_run_defense_snap, missed_tackle_rate, grades_defense, grades_pass_rush_defense, grades_run_defense, grades_tackle, starter_level))
+
+combined_data <- merge(college_data, nfl_data, by = "player", suffixes = c("_college", "_nfl"))
+
+
+player_stats <- load_player_stats(seasons = 2023, stat_type = "defense") %>%
+  filter(player_display_name %in% c("Chase Young", "K'Lavon Chaisson", "Yetur Gross-Matos", "Marlon Davidson", "Nick Bosa", "Clelin Ferrell", "Josh Allen", "Rashan Gary","Bradley Chubb", "Marcus Davenport", "Harold Landry", "Breeland Speaks")) %>% distinct(player_display_name, player_id, position) %>% filter(position != "QB" & player_display_name != "Harold Landry")
+
+combined_data <- merge(combined_data, player_stats[, c("player_id", "player_display_name")], 
+                       by.x = "player", by.y = "player_display_name", all.x = TRUE)
+
+ncaa_avg_stops <- mean(wrangled_df$stops_per_run_defense_snap[wrangled_df$league == "NCAA"], na.rm = TRUE)
+nfl_avg_stops <- mean(wrangled_df$stops_per_run_defense_snap[wrangled_df$league == "NFL"], na.rm = TRUE)
+
+ncaa_avg_missed_tackles <- mean(wrangled_df$missed_tackle_rate[wrangled_df$league == "NCAA"], na.rm = TRUE)
+nfl_avg_missed_tackles <- mean(wrangled_df$missed_tackle_rate[wrangled_df$league == "NFL"], na.rm = TRUE)
+
+ncaa_avg_hurries <- mean(wrangled_df$hurries_per_pass_rush_snap[wrangled_df$league == "NCAA"], na.rm = TRUE)
+nfl_avg_hurries <- mean(wrangled_df$hurries_per_pass_rush_snap[wrangled_df$league == "NFL"], na.rm = TRUE)
+
+ncaa_avg <- mean(wrangled_df$pressures_per_pass_rush_snap[wrangled_df$league == "NCAA"], na.rm = TRUE)
+nfl_avg <- mean(wrangled_df$pressures_per_pass_rush_snap[wrangled_df$league == "NFL"], na.rm = TRUE)
+```
+
+# Background
+
+I'll be examining the transition of edge rushers from college to the NFL across three distinct draft classes. This analysis aims to uncover which elements of a player's performance helps predict success in the professional league. For uniformity, I'll focus on their final year of college play and their third year in the NFL. The subjects of this study are the first four edge rushers selected in each draft class, providing a consistent basis for comparison and evaluation.
+
+| Player Name       | NCAA Season | NFL Season |
+|-------------------|-------------|------------|
+| Bradley Chubb     | 2017        | 2021       |
+| Marcus Davenport  | 2017        | 2021       |
+| Harold Landry     | 2017        | 2021       |
+| Breeland Speaks   | 2017        | 2021       |
+| Nick Bosa         | 2018        | 2022       |
+| Clelin Ferrell    | 2018        | 2022       |
+| Josh Allen        | 2018        | 2022       |
+| Rashan Gary       | 2018        | 2022       |
+| Chase Young       | 2019        | 2023       |
+| K'Lavon Chaisson  | 2019        | 2023       |
+| Yetur Gross-Matos | 2019        | 2023       |
+| Marlon Davidson   | 2019        | 2023       |
+
+Source: [NFL Draft History](https://www.pro-football-reference.com/draft/)
+
+## Data Collection
+
+The data for this analysis was gathered from [Pro Football Focus (PFF)](https://www.pff.com/), a football statistics website know for its comprehensive tracking of various metrics and performance grades for both NCAA and NFL players. PFF is recognized as a reliable resource widely utilized by professional teams for its in-depth statistical insights. The platform offers the capability for users to download CSV files tailored to specific years, leagues, and position groups.
+
+## Methodology
+
+To assess which characteristics foretell NFL success, I calculated specific per-snap metrics based on the source data, such as `pressure rates`, `run stop rates`, and `missed tackle rates`. These metrics offer a in-depth look at a player's performance, revealing insights into their potential at the professional level. For the purposes of this analysis, NFL success is defined as becoming at least a league-average player by their third season, as reflected by a Pro Football Focus (PFF) grade of 75 or higher. PFF's grading system is meticulously detailed, evaluating every snap a player is involved in, making it an appropriate measure for this study.</br> </br> It's important to note that the analysis excludes Harold Landry and Breeland Speaks due to their injury-impacted data. Injuries can significantly alter a player's performance and potential, making their data less reflective of their true abilities. Additionally, the unpredictable nature of injuries means that including players with significant time missed due to injuries could skew the analysis. Thus, by focusing on players with more complete and representative datasets, I hope to more accurately predict NFL success.</br> </br> Sources:</br> [More about how PFF calculates their grades](https://www.pff.com/grades)</br> [Defintions for PFF metrics](https://www.pff.com/news/pro-pff-signature-statistics-a-glossary)
+
+# Analysis
+
+::: panel-tabset
+### Run Stops per Run Defense Snap
+
+```{r}
+plot2 <- ggplot(combined_data, aes(x = stops_per_run_defense_snap_college, y = grades_defense_nfl)) +
+  geom_hline(yintercept = 75, linetype = "dashed", color = "darkgrey") +
+  geom_vline(xintercept = ncaa_avg_stops, linetype = "dashed", color = "darkgrey") +
+  geom_nfl_headshots(aes(player_gsis = player_id, height = .1))+
+  geom_label_repel(aes(label = player), nudge_y = -3, alpha = 0.7, size = 2, 
+                  box.padding = 0.35, point.padding = 0.5,
+                  min.segment.length = 0.1, segment.color = NA) +
+  #geom_smooth(method="lm", se=F)+
+  labs(title = "Comparison of College Run Stop Rate to NFL PFF Grade",
+       subtitle = "PFF Grade Over 75 Indicates League Average Play or Better",
+       x = "College Run Stop Rate (Per Run Defense Snap)",
+       y = "NFL PFF Grade") +
+  theme_minimal() +
+  scale_x_continuous(labels = scales::percent)+
+  theme(panel.grid.minor = element_blank(),
+        legend.position = "none",
+        plot.subtitle = element_text(size =8))
+
+plot2 <- plot2 +
+  geom_text(aes(x = ncaa_avg_stops, y = 85, label = "NCAA Avg"), vjust = -.4, angle = 90, color = "darkgrey", size = 2) +
+   geom_text(aes(x = .2, y = 75, label = "PFF Grade of 75"), vjust = -.4, color = "darkgrey", size = 2)
+
+plot2
+```
+
+The run stop rate measures the percentage of snaps a player is on the field when the offense runs the ball, and the player either directly halts the offense's yardage gains through a tackle or indirectly by redirecting the offense, allowing a teammate to make the tackle. </br> </br> Although this metric doesn't strongly correlate with NFL success, since players, regardless of their NFL performance, tend to have above-average run stop rates in college, it does help reveal especially dominate college players, such as Nick Bosa.
+
+### Pressures Per Pass Rush Snap
+
+```{r}
+plot1 <- ggplot(combined_data, aes(x = pressures_per_pass_rush_snap_college, y = grades_defense_nfl)) +
+  geom_hline(yintercept = 75, linetype = "dashed", color = "darkgrey") +
+  geom_vline(xintercept = ncaa_avg, linetype = "dashed", color = "darkgrey") +
+  geom_nfl_headshots(aes(player_gsis = player_id, height = .1))+
+  geom_label_repel(aes(label = player), nudge_y = -3, alpha = 0.7, size = 2, 
+                  box.padding = 0.35, point.padding = 0.5,
+                  min.segment.length = 0.1, segment.color = NA) +
+  #geom_smooth(method="lm", se=F)+
+  labs(title = "Comparison of College Pressures Rate to NFL PFF Grade",
+       subtitle = "PFF Grade Over 75 Indicates League Average Play or Better",
+       x = "College Pressures Rate (Per Pass Rush Snap)",
+       y = "NFL PFF Grade") +
+  theme_minimal() +
+  scale_x_continuous(labels = scales::percent)+
+  theme(panel.grid.minor = element_blank(),
+        legend.position = "none",
+        plot.subtitle = element_text(size =8))
+
+plot1 <- plot1 +
+  geom_text(aes(x = ncaa_avg, y = 60, label = "NCAA Avg"), vjust = -.4, angle = 90, color = "darkgrey", size = 2) +
+   geom_text(aes(x = .2, y = 75, label = "PFF Grade of 75"), vjust = -.4, color = "darkgrey", size = 2)
+
+plot1
+```
+
+The pressure rate per snap quantifies the percentage of snaps in which a player attempts to sack the quarterback, compelling the quarterback to either move from the pocket, expedite their throw, or discard the ball.</br> </br> This metric reveals a significant trend: the ability of quickly pressuring the quarterback in college is a reliable indicator of a player's potential in the NFL. While that may seem like common sense, it's noteworthy that many players, despite having below-average pressure rates, are drafted highly. This most is due to the fact that some teams are willing to gamble on a player's athletic prowess and potential, hoping to enhance their skills through coaching.
+
+### Missed Tackle Rate
+
+```{r}
+plot3 <- ggplot(combined_data, aes(x = missed_tackle_rate_college, y = grades_defense_nfl)) +
+  geom_hline(yintercept = 75, linetype = "dashed", color = "darkgrey") +
+  geom_vline(xintercept = ncaa_avg_missed_tackles, linetype = "dashed", color = "darkgrey") +
+  geom_nfl_headshots(aes(player_gsis = player_id, height = .1))+
+  geom_label_repel(aes(label = player), nudge_y = -3, alpha = 0.7, size = 2, 
+                  box.padding = 0.35, point.padding = 0.5,
+                  min.segment.length = 0.1, segment.color = NA) +
+  #geom_smooth(method="lm", se=F)+
+  labs(title = "Comparison of Missed Tackle Rate to PFF Grade",
+       subtitle = "PFF Grade Over 75 Indicates League Average Play or Better",
+       x = "College Missed Tackle Rate",
+       y = "NFL PFF Grade") +
+  theme_minimal() +
+  scale_x_continuous(labels = function(x) paste0(x, "%"))+ 
+  theme(panel.grid.minor = element_blank(),
+        legend.position = "none",
+        plot.subtitle = element_text(size =8))
+
+plot3 <- plot3 +
+  geom_text(aes(x = ncaa_avg_missed_tackles, y = 95, label = "NCAA Avg"), 
+            vjust = -0.5, hjust = 1.1, angle = 90, color = "darkgrey", size = 2) +
+   geom_text(aes(x = 1.5, y = 75, label = "PFF Grade of 75"), 
+            vjust = -1, color = "darkgrey", size = 2)
+
+plot3 
+```
+
+The missed tackle rate indicates the percentage of attempted tackles a player fails to execute, making a lower rate preferable. </br> </br> This metric demonstrates a clear trend: a higher missed tackle rate in college generally predicts a lower likelihood of becoming even an average NFL player. This aligns with the expectation that tackling ability is fundamental for a player's role with their team. Again it's interesting to note the frequency with which players possessing above-average missed tackle rates in college are still drafted highly in the NFL, aligning with the knowledge that many teams are willing to gamble on players deemed, "high risk high reward". Along with that this graph further underscores Nick Bosa's collegiate and NFL dominance, as his performance consistently exceeded those of his college peers.
+:::
+
+# Conclusion
+
+In summary, examining metrics like run stop rate, pressure rate, and missed tackle rate offers a window into the challenging task of forecasting NFL success based on college performance. While these metrics provide valuable starting points for NFL scouts, they are not definitive predictors. It's crucial to remember that NFL players are human beings, not just athletes; factors such as injuries, personal circumstances, and countless other variables unrelated to football can significantly affect a player's career trajectory in the league. Reflecting on this data, especially with the benefit of hindsight, reveals fascinating insights. For instance, the statistical dominance of Nick Bosa during his college days is evident, making his selection as the 2nd overall pick a justified decision, as he has become one of the NFL's elite players. On the other hand, the choice to draft Chase Young with the 2nd overall pick of the 2020 draft represents a more speculative bet on his future development, a gamble that, in hindsight, may not have fully realized the expected potential. This analysis underscores the complexity of talent evaluation in football, highlighting how statistical performance is just one of many factors considered in the drafting process.
